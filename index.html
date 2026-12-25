@@ -128,6 +128,7 @@
         <button class="mbtn" id="btnPuzzle"><b>解謎</b><span id="puzzleSub">隨機棋盤,看你幾回合清空</span></button>
         <button class="mbtn" id="btnRecords"><b>紀錄</b><span>最高分、最快清空回合、最近成績</span></button>
         <button class="mbtn" id="btnRules"><b>計分方式</b><span>分數、連擊與全清怎麼算</span></button>
+        <p id="offlineStatus" style="text-align:center;color:var(--muted);font-size:13px;margin:8px 0 0">離線功能:檢查中…</p>
       </div>
     </div></div>
   </div>
@@ -201,11 +202,15 @@ const EASY = [
 const MEDIUM = [
     [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }], "#4db4ff"],
     [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }], "#ff7a6a"],
+    [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 }], "#6bd66b"],
     [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 1 }], "#ff8a1e"],
     [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 1, y: 1 }], "#c46bff"],
     [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 1 }], "#e06ad4"],
     [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }], "#2ec4e6"],
     [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: 2 }], "#9aa0ae"],
+    [[{ x: 0, y: 0 }, { x: 1, y: 1 }], "#ffd23f"],
+];
+const HARD = [
     [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }, { x: 4, y: 0 }], "#6d8cff"],
     [
         [
@@ -215,14 +220,9 @@ const MEDIUM = [
         ],
         "#e04545",
     ],
-];
-const HARD = [
-    [[{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 }, { x: 1, y: 2 }], "#ff5a5a"],
-    [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 1, y: 1 }, { x: 1, y: 2 }], "#ff6eb4"],
-    [[{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 }], "#9a6bff"],
     [[{ x: 0, y: 0 }, { x: 0, y: 1 }, { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 }], "#e09a3a"],
-    [[{ x: 1, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }], "#b45cff"],
-    [[{ x: 0, y: 0 }, { x: 0, y: 1 }, { x: 0, y: 2 }, { x: 1, y: 2 }], "#e85a9a"],
+    [[{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 }, { x: 1, y: 2 }], "#ff5a5a"],
+    [[{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 2 }], "#3ee0c2"],
 ];
 const pickFrom = (list, difficulty) => {
     const [cells, color] = list[Math.floor(Math.random() * list.length)];
@@ -230,8 +230,8 @@ const pickFrom = (list, difficulty) => {
 };
 function randomShape(fill = 0) {
     const t = Math.min(1, Math.max(0, (fill - 0.4) / 0.4));
-    const easyP = 10 + 30 * t;
-    const hardP = 35 - 25 * t;
+    const easyP = 25 + 25 * t;
+    const hardP = 18 - 10 * t;
     const roll = Math.random() * 100;
     if (roll < easyP) return pickFrom(EASY, DIFF_EASY);
     if (roll < 100 - hardP) return pickFrom(MEDIUM, DIFF_MEDIUM);
@@ -371,6 +371,101 @@ function perfectClearTray(grid) {
     }
     return null;
 }
+const permsOf = (a) => (a.length <= 1 ? [a] : a.flatMap((x, i) => permsOf([...a.slice(0, i), ...a.slice(i + 1)]).map((r) => [x, ...r])));
+/** Every grid reachable by placing `items` (each with a fixed position) in some order. */
+function replayOrders(grid, items) {
+    const out = [];
+    for (const order of permsOf(items)) {
+        let g = grid;
+        let ok = true;
+        for (const it of order) {
+            if (!canPlace({ grid: g }, it.sh, it.x, it.y)) { ok = false; break; }
+            g = placedGrid(g, it.sh, it.x, it.y);
+        }
+        if (ok) out.push(g);
+    }
+    return out;
+}
+const filledCount = (grid) => { let n = 0; for (const r of grid) for (const c of r) if (c) n++; return n; };
+/** Plan a way to empty the whole board with one tray (<=3 pieces) or two trays (<=6 pieces).
+ *  Returns { trays: [tray] | [tray1, tray2] } or null. Trays use {shape, used, pad?}. */
+function stagedClearPlan(grid) {
+    const occ = [];
+    for (let y = 0; y < GRID; y++)
+        for (let x = 0; x < GRID; x++)
+            if (grid[y][x]) occ.push({ x, y });
+    if (occ.length === 0 || occ.length > 22) return null;
+    const pool = getShapePool();
+    const covers = [];
+    const walk = (i, rows, cols) => {
+        if (covers.length >= 300 || rows.size + cols.size > 5) return;
+        while (i < occ.length && (rows.has(occ[i].y) || cols.has(occ[i].x))) i++;
+        if (i === occ.length) { covers.push({ rows: [...rows], cols: [...cols] }); return; }
+        const c = occ[i];
+        rows.add(c.y); walk(i + 1, rows, cols); rows.delete(c.y);
+        cols.add(c.x); walk(i + 1, rows, cols); cols.delete(c.x);
+    };
+    walk(0, new Set(), new Set());
+    covers.sort(() => Math.random() - 0.5);
+    let tried = 0;
+    let fallback = null;
+    for (const cv of covers) {
+        if (++tried > 60) break;
+        const holes = new Set();
+        for (const y of cv.rows) for (let x = 0; x < GRID; x++) if (!grid[y][x]) holes.add(`${x},${y}`);
+        for (const x of cv.cols) for (let y = 0; y < GRID; y++) if (!grid[y][x]) holes.add(`${x},${y}`);
+        if (holes.size === 0 || holes.size > 30) continue;
+        const left = new Set(holes);
+        const used = [];
+        let nodes = 0;
+        const tile = () => {
+            if (left.size === 0) return true;
+            if (used.length >= 6 || ++nodes > 6000) return false;
+            let first = null;
+            for (const k of left) {
+                const [x, y] = k.split(",").map(Number);
+                if (!first || y < first.y || (y === first.y && x < first.x)) first = { x, y };
+            }
+            for (const sh of pool.slice().sort(() => Math.random() - 0.5)) {
+                const cs = sh.cells.slice().sort((p, q) => p.y - q.y || p.x - q.x);
+                const ax = first.x - cs[0].x;
+                const ay = first.y - cs[0].y;
+                const keys = cs.map((c) => `${ax + c.x},${ay + c.y}`);
+                if (!keys.every((k) => left.has(k))) continue;
+                keys.forEach((k) => left.delete(k));
+                used.push({ sh, x: ax, y: ay });
+                if (tile()) return true;
+                used.pop();
+                keys.forEach((k) => left.add(k));
+            }
+            return false;
+        };
+        if (!tile()) continue;
+        const pad = (arr) => {
+            const t = arr.map((it) => ({ shape: it.sh, used: false }));
+            while (t.length < 3) t.push({ shape: pickFrom(EASY, DIFF_EASY), used: false, pad: true });
+            return t.sort(() => Math.random() - 0.5);
+        };
+        if (used.length <= 3) {
+            if (replayOrders(grid, used).some((g) => filledCount(g) === 0)) return { trays: [pad(used)] };
+            continue;
+        }
+        const idx = used.map((_, i) => i);
+        for (let a = 0; a < idx.length; a++) for (let b = a + 1; b < idx.length; b++) for (let c = b + 1; c < idx.length; c++) {
+            const t1 = [used[a], used[b], used[c]];
+            const t2 = used.filter((_, i) => i !== a && i !== b && i !== c);
+            const mids = replayOrders(grid, t1);
+            for (const g1 of mids) {
+                if (!replayOrders(g1, t2).some((g) => filledCount(g) === 0)) continue;
+                const cleared = filledCount(g1) < filledCount(grid) + t1.reduce((s, it) => s + it.sh.cells.length, 0);
+                const plan = { trays: [pad(t1), pad(t2)] };
+                if (cleared) return plan;
+                if (!fallback) fallback = plan;
+            }
+        }
+    }
+    return fallback;
+}
 function completesLine(grid, s) {
     for (let y = 0; y < GRID; y++) {
         for (let x = 0; x < GRID; x++) {
@@ -385,6 +480,23 @@ function completesLine(grid, s) {
     }
     return false;
 }
+/** Most cells this piece can clear in one placement (0 = it never completes a line). */
+function clearGain(grid, s) {
+    let before = 0;
+    for (const r of grid) for (const c of r) if (c) before++;
+    let best = 0;
+    for (let y = 0; y < GRID; y++) {
+        for (let x = 0; x < GRID; x++) {
+            if (!canPlace({ grid }, s, x, y)) continue;
+            const after = placedGrid(grid, s, x, y);
+            let now = 0;
+            for (const r of after) for (const c of r) if (c) now++;
+            const gain = before + s.cells.length - now;
+            if (gain > best) best = gain;
+        }
+    }
+    return best;
+}
 function buildTray(g) {
     let hard = 0;
     let easy = 0;
@@ -394,14 +506,7 @@ function buildTray(g) {
         for (let tries = 0; tries < 80 && !placed; tries++) {
             const s = randomShape(fillOf(g.grid));
             const d = s.difficulty;
-            if (g.score < 3000) {
-                if (d === DIFF_HARD && hard >= 1) continue;
-            }
-            else if (g.score < 10000) {
-                if (d === DIFF_HARD && hard >= 2) continue;
-                if (d === DIFF_EASY && easy >= 2) continue;
-            }
-            else if (d === DIFF_EASY && easy >= 1) continue;
+            if (d === DIFF_HARD && hard >= 1) continue;
             if (i === 2 && g.score < 3000 && tray[0] && tray[1]) {
                 if (s.color === tray[0].shape.color && s.color === tray[1].shape.color) continue;
             }
@@ -415,24 +520,39 @@ function buildTray(g) {
     return tray;
 }
 function generateTray(g) {
+    if (g.mode !== "puzzle" && Array.isArray(g.queue) && g.queue.length) {
+        const q = g.queue.shift();
+        const real = q.filter((b) => !b.pad).map((b) => b.shape);
+        if (clearsAll(g.grid, real, { n: 4000 })) return q;
+    }
     const need = g.score < 3000 ? 3 : g.score < 10000 ? 2 : 1;
     let last = [];
     const fill = fillOf(g.grid);
-    if (fill > 0 && fill <= 0.3 && Math.random() < 0.7) {
+    if (fill > 0 && fill <= 0.34 && g.mode !== "puzzle" && Math.random() < 0.85) {
+        const plan = stagedClearPlan(g.grid);
+        if (plan) {
+            if (plan.trays.length > 1) g.queue = [plan.trays[1]];
+            return plan.trays[0];
+        }
         const t = perfectClearTray(g.grid);
         if (t) return t;
     }
     for (let attempt = 0; attempt < 150; attempt++) {
         const tray = buildTray(g);
         if (!tray) continue;
-        if (fill > 0.4 && Math.random() < 0.5) {
-            const slot = Math.floor(Math.random() * 3);
-            for (let t = 0; t < 40; t++) {
-                const cand = randomShape(fill);
-                if (completesLine(g.grid, cand)) {
-                    tray[slot] = { shape: cand, used: false };
-                    break;
+        if (fill > 0.3) {
+            const slots = [0, 1, 2].sort(() => Math.random() - 0.5);
+            const assist = [0.85, fill > 0.45 ? 0.5 : 0];
+            for (let k = 0; k < assist.length; k++) {
+                if (Math.random() >= assist[k]) continue;
+                let bestShape = null;
+                let bestGain = 0;
+                for (let t = 0; t < 40; t++) {
+                    const cand = randomShape(fill);
+                    const gain = clearGain(g.grid, cand);
+                    if (gain > bestGain) { bestGain = gain; bestShape = cand; }
                 }
+                if (bestShape) tray[slots[k]] = { shape: bestShape, used: false };
             }
         }
         last = tray;
@@ -502,9 +622,75 @@ function randomPuzzleBoard() {
     for (let y = 0; y < 6; y++) g[y][6] = PUZZLE_COLORS[y % PUZZLE_COLORS.length];
     return g;
 }
+/** Build a board + piece sequence that is guaranteed to be clearable.
+ *  Each round owns its own block of 3 parallel lines (rows or columns): 3 random
+ *  pieces are carved out of that block as holes and the rest is filled. Placing
+ *  the round's pieces back into its holes completes those lines, so every round
+ *  has a clear goal. Two-round puzzles use two separate blocks. */
+function buildPuzzle() {
+    for (let attempt = 0; attempt < 600; attempt++) {
+        const rounds = Math.random() < 0.35 ? 1 : 2;
+        const K = 3;
+        const rowsMode = Math.random() < 0.5;
+        const starts = [Math.floor(Math.random() * (GRID - K + 1))];
+        if (rounds === 2) {
+            const cand = [];
+            for (let s = 0; s <= GRID - K; s++) if (Math.abs(s - starts[0]) >= K) cand.push(s);
+            starts.push(cand[Math.floor(Math.random() * cand.length)]);
+        }
+        const grid = emptyGrid();
+        const trays = [];
+        let ok = true;
+        let filled = 0;
+        for (const b0 of starts) {
+            const inBlock = (x, y) => { const v = rowsMode ? y : x; return v >= b0 && v < b0 + K; };
+            const holes = new Set();
+            const shapes = [];
+            for (let i = 0; i < 3 && ok; i++) {
+                let placed = false;
+                for (let t = 0; t < 80 && !placed; t++) {
+                    const s = Math.random() < 0.3 ? pickFrom(EASY, DIFF_EASY) : pickFrom(MEDIUM, DIFF_MEDIUM);
+                    if (s.cells.length > 5) continue;
+                    const bb = bounds(s);
+                    const gx = Math.floor(Math.random() * (GRID - bb.w + 1));
+                    const gy = Math.floor(Math.random() * (GRID - bb.h + 1));
+                    const cells = s.cells.map((c) => ({ x: gx + c.x, y: gy + c.y }));
+                    if (!cells.every((c) => inBlock(c.x, c.y) && !holes.has(c.x + "," + c.y))) continue;
+                    cells.forEach((c) => holes.add(c.x + "," + c.y));
+                    shapes.push(s);
+                    placed = true;
+                }
+                if (!placed) ok = false;
+            }
+            if (!ok) break;
+            for (let v = b0; v < b0 + K; v++) {
+                let cnt = 0;
+                for (const key of holes) {
+                    const [x, y] = key.split(",").map(Number);
+                    if ((rowsMode ? y : x) === v) cnt++;
+                }
+                if (cnt === 0) ok = false;
+            }
+            if (!ok) break;
+            for (let y = 0; y < GRID; y++) {
+                for (let x = 0; x < GRID; x++) {
+                    if (inBlock(x, y) && !holes.has(x + "," + y)) {
+                        grid[y][x] = PUZZLE_COLORS[Math.floor(Math.random() * PUZZLE_COLORS.length)];
+                        filled++;
+                    }
+                }
+            }
+            shapes.sort(() => Math.random() - 0.5);
+            trays.push(shapes.map((s) => ({ shape: s, used: false })));
+        }
+        if (!ok || filled < 8 || filled > 34) continue;
+        return { grid, trays };
+    }
+    return null;
+}
 function newPuzzleGame() {
     const g = {
-        grid: randomPuzzleBoard(),
+        grid: emptyGrid(),
         score: 0,
         best: loadBest(),
         over: false,
@@ -515,8 +701,17 @@ function newPuzzleGame() {
         mode: "puzzle",
         rounds: 1,
         newBest: false,
+        queue: [],
     };
-    g.tray = generateTray(g);
+    const pz = buildPuzzle();
+    if (pz) {
+        g.grid = pz.grid;
+        g.tray = pz.trays[0];
+        g.queue = pz.trays.slice(1);
+    } else {
+        g.grid = randomPuzzleBoard();
+        g.tray = generateTray(g);
+    }
     return g;
 }
 function boardEmpty(g) {
@@ -639,6 +834,7 @@ function loadSaved(slot = activeSlot) {
         g.mode = g.mode === "puzzle" ? "puzzle" : "classic";
         g.rounds = Math.max(1, Number(g.rounds) || 1);
         g.newBest = false;
+        g.queue = Array.isArray(g.queue) ? g.queue : [];
         g.best = Math.max(Number(g.best) || 0, loadBest());
         g.over = false;
         return g;
@@ -920,11 +1116,11 @@ function openRules() {
     row("放置", `每放下一格得 ${SCORE.cell} 分。`),
     row("消除", `每消除一行或一列得 ${SCORE.line} 分。一次消除多行,每多一行再加 ${SCORE.multi} 分。例如一次消 2 行 = ${2 * SCORE.line + SCORE.multi} 分。`),
     row("連擊", `連續消除會累積連擊,第 N 次連擊額外加 (N−1)×${SCORE.combo}×行數 分。連續 ${SCORE.comboWindow} 次放置都沒消除,連擊就歸零。`),
-    row("全清", `棋盤被清空時額外加 ${SCORE.perfect} 分。`),
+    row("全清", `棋盤被清空時額外加 ${SCORE.perfect} 分。 棋盤剩下不多時,遊戲會盡量發出能在 1～2 回合內清空它的方塊。`),
     row("暫存", "可以把一塊方塊先存起來,之後再拿出來用。暫存格已有方塊時,拖進去會互換。"),
     row("遊戲結束", "剩下的方塊都放不下就結束。暫存格是空的時候,放不下的方塊還可以先暫存。"),
     row("難度", "分數越高,簡單的小方塊越少、複雜的方塊越多。每一組方塊都保證有辦法全部放完。"),
-    row("解謎", "一開始棋盤上會隨機出現一些方塊,目標是把整個棋盤清空,而且回合越少越好。每發一組 3 塊方塊算 1 回合,用完這組才會換下一回合。放不下就失敗。解謎不計分,只記錄最快清空的回合數。"),
+    row("解謎", "一開始棋盤上會隨機出現一些方塊,目標是把整個棋盤清空,而且回合越少越好。每發一組 3 塊方塊算 1 回合,用完這組才會換下一回合。放不下就失敗。棋盤保證有解:每一回合的 3 塊方塊,都剛好能補滿棋盤上一塊區域的缺口、消掉那幾行,最快 1～2 回合就能清空。解謎不計分,只記錄最快清空的回合數。"),
   ].join("");
   goScreen("rules");
 }
@@ -1038,7 +1234,7 @@ function finishTurn() {
       syncHud();
       return;
     }
-    if (allUsed(g)) { g.rounds += 1; g.tray = generateTray(g); }
+    if (allUsed(g)) { g.rounds += 1; g.tray = (g.queue && g.queue.length) ? g.queue.shift() : generateTray(g); }
     if (isOver(g)) { g.over = true; clearSaved(); mixer.gameOver(); }
     else saveGame(g);
     syncHud();
@@ -1366,4 +1562,18 @@ function frame(now) {
 syncHud();
 openMenu();
 requestAnimationFrame(frame);
-</script></body></html>
+</script><script>
+(function () {
+  function set(t, ok) { var e = document.getElementById("offlineStatus"); if (e) { e.textContent = t; e.style.color = ok ? "#3ee0c2" : "#ffd23f"; } }
+  if (!("serviceWorker" in navigator)) { set("離線功能:此瀏覽器不支援", false); return; }
+  if (!location.protocol.startsWith("http")) { set("離線功能:請從網址開啟(目前是本機檔案)", false); return; }
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("sw.js")
+      .then(function () { return navigator.serviceWorker.ready; })
+      .then(function () { return caches.keys(); })
+      .then(function (keys) { set(keys.length ? "離線功能:已就緒 ✓" : "離線功能:設定中,請稍後再開一次", keys.length > 0); })
+      .catch(function (err) { set("離線功能:啟用失敗(" + (err && err.message ? err.message : err) + ")", false); });
+  });
+})();
+</script>
+</body></html>
